@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cubo mágico: camada por camada</title>
+<style>
+  body { margin: 0; background: #F4EFE6; font-family: system-ui, sans-serif; color: #14141A; display: flex; flex-direction: column; align-items: center; }
+  h1 { font-size: 28px; margin: 24px 16px 4px; text-align: center; }
+  #placar { font-size: 18px; color: #6B6862; min-height: 26px; text-align: center; margin: 0 16px; }
+  canvas { width: min(92vw, 560px); height: min(92vw, 560px); }
+  .botoes { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin: 8px 16px 24px; }
+  button { font: 600 16px system-ui; padding: 12px 18px; border-radius: 12px; border: 2px solid #2563EB; background: #fff; color: #2563EB; cursor: pointer; }
+  button.cheio { background: #2563EB; color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  #movs { font: 15px ui-monospace, monospace; max-width: 560px; margin: 0 16px 32px; text-align: center; color: #45423D; }
+</style>
+</head>
+<body>
+<h1>Cubo mágico: camada por camada</h1>
+<div id="placar">Embaralhe e veja o código resolver do jeito que a gente aprende</div>
+<canvas id="tela"></canvas>
+<div class="botoes">
+  <button id="embaralhar" class="cheio">Embaralhar</button>
+  <button id="resolver">Resolver</button>
+</div>
+<div id="movs"></div>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/" } }</script>
+<script type="module">
+import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { Cubo, resolverIniciante, simplificar } from './iniciante.js'
+
+// ---- cena 3D ----
+const tela = document.getElementById('tela')
+const renderer = new THREE.WebGLRenderer({ canvas: tela, antialias: true, alpha: true })
+renderer.setPixelRatio(devicePixelRatio)
+const scene = new THREE.Scene()
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100)
+camera.position.set(6.5, 6, 8.5); camera.lookAt(0, 0, 0)
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d0c0, 1.6))
+const luz = new THREE.DirectionalLight(0xffffff, 1.9); luz.position.set(4, 9, 6); scene.add(luz)
+
+const COR = { U: 0xFFD21F, D: 0xF7F7F2, F: 0x12A150, B: 0x1E5BD8, R: 0xFF6A13, L: 0xD7263D }
+const NORMAL = { U: [0, 1, 0], R: [1, 0, 0], F: [0, 0, 1], D: [0, -1, 0], L: [-1, 0, 0], B: [0, 0, -1] }
+const corpo = new RoundedBoxGeometry(0.97, 0.97, 0.97, 4, 0.1)
+const matCorpo = new THREE.MeshStandardMaterial({ color: 0x15151a, roughness: 0.55 })
+const adesivo = new THREE.PlaneGeometry(0.8, 0.8)
+const cubinhos = []
+for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
+  if (!x && !y && !z) continue
+  const g = new THREE.Group()
+  g.add(new THREE.Mesh(corpo, matCorpo))
+  for (const [f, n] of Object.entries(NORMAL)) {
+    if (n[0] * x + n[1] * y + n[2] * z !== 1) continue
+    const m = new THREE.Mesh(adesivo, new THREE.MeshStandardMaterial({ color: COR[f], roughness: 0.35 }))
+    const v = new THREE.Vector3(...n)
+    m.position.copy(v.clone().multiplyScalar(0.488))
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), v)
+    g.add(m)
+  }
+  g.position.set(x, y, z)
+  scene.add(g); cubinhos.push(g)
+}
+function ajustarTamanho() {
+  renderer.setSize(tela.clientWidth, tela.clientWidth, false); renderer.render(scene, camera)
+}
+addEventListener('resize', ajustarTamanho); ajustarTamanho()
+
+// ---- girar uma camada com animação ----
+const ANG = { '': -Math.PI / 2, "'": Math.PI / 2, '2': -Math.PI }
+let duracao = 180
+function girar(m) {
+  return new Promise(fim => {
+    const n = NORMAL[m[0]], eixo = n.findIndex(c => c), lado = n[eixo]
+    const camada = cubinhos.filter(c => Math.round(c.position.getComponent(eixo)) === lado)
+    const pivo = new THREE.Group(); scene.add(pivo); camada.forEach(c => pivo.attach(c))
+    const vetor = new THREE.Vector3(...n), alvo = ANG[m.slice(1)], t0 = performance.now()
+    const passo = agora => {
+      const p = Math.min(1, (agora - t0) / duracao), s = p < .5 ? 4 * p ** 3 : 1 - (-2 * p + 2) ** 3 / 2
+      pivo.quaternion.setFromAxisAngle(vetor, alvo * s)
+      renderer.render(scene, camera)
+      if (p < 1) return requestAnimationFrame(passo)
+      camada.forEach(c => { scene.attach(c); c.position.round() })
+      scene.remove(pivo); fim()
+    }
+    requestAnimationFrame(passo)
+  })
+}
+
+// ---- embaralhar ----
+let embaralhar = ''
+const placar = document.getElementById('placar'), movs = document.getElementById('movs')
+const botoes = [...document.querySelectorAll('button')]
+const travar = sim => botoes.forEach(b => b.disabled = sim)
+
+document.getElementById('embaralhar').onclick = async () => {
+  travar(true); duracao = 90
+  const faces = 'URFDLB', lista = []
+  while (lista.length < 20) {
+    const f = faces[Math.floor(Math.random() * 6)]
+    if (lista.length && lista.at(-1)[0] === f) continue
+    lista.push(f + ['', "'", '2'][Math.floor(Math.random() * 3)])
+  }
+  embaralhar = lista.join(' ')
+  for (const m of lista) await girar(m)
+  placar.textContent = 'Embaralhado: ' + embaralhar; movs.textContent = ''
+  travar(false)
+}
+
+
+// ---- resolver pelo método de iniciante ----
+document.getElementById('resolver').onclick = async () => {
+  if (!embaralhar) return
+  travar(true); duracao = 160
+  const cubo = new Cubo(); cubo.aplicar(embaralhar)
+  const historico = simplificar(resolverIniciante(cubo))
+  let n = 0
+  for (const { m } of historico) { await girar(m); placar.textContent = `${++n} movimentos` }
+  movs.textContent = historico.map(h => h.m).join(' ')
+  embaralhar = ''; travar(false)
+}
+</script>
+</body>
+</html>
